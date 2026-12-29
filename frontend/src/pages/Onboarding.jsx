@@ -1,119 +1,250 @@
 import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { MapPin, Sprout, ArrowRight } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
+import {
+  Leaf,
+  MapPin,
+  Sprout,
+  ArrowRight,
+  Search,
+  Loader2,
+  MessageSquareText,
+  CloudSun,
+  TrendingUp,
+  BookOpen,
+  Globe2,
+  CheckCircle2,
+} from 'lucide-react';
+import { suggestCrops, getErrorMessage } from '../api';
+import { getFarmProfile, saveFarmProfile } from '../utils/preferences';
 
-const locationCropMap = {
-  "punjab": ["Wheat", "Rice"],
-  "haryana": ["Wheat", "Rice"],
-  "maharashtra": ["Cotton", "Corn"],
-  "gujarat": ["Cotton"],
-  "andhra pradesh": ["Rice", "Corn"],
-  "telangana": ["Rice", "Cotton"],
-  "karnataka": ["Corn", "Cotton", "Rice"],
-  "madhya pradesh": ["Wheat", "Corn"],
-  "uttar pradesh": ["Wheat", "Rice", "Corn"]
-};
+const FEATURES = [
+  {
+    icon: MessageSquareText,
+    title: 'Multilingual AI Chatbot',
+    desc: 'Ask cultivation, irrigation, fertilizer, and soil health questions in English and 10 Indian languages powered by Groq.',
+  },
+  {
+    icon: CloudSun,
+    title: 'Live Weather Intelligence',
+    desc: 'Real-time Open-Meteo telemetry, 7-day forecasts, and automated agronomic alerts for rain, heat stress, and fungal risk.',
+  },
+  {
+    icon: TrendingUp,
+    title: 'AGMARKNET Price Forecasting',
+    desc: 'RandomForest model trained on 2M+ official Indian mandi records with uncertainty bands and 2026 holdout metrics.',
+  },
+  {
+    icon: BookOpen,
+    title: 'Schemes & Crop Insurance',
+    desc: 'Direct access to verified Central Government programs including PM-KISAN, PMFBY crop insurance, KCC, and e-NAM.',
+  },
+];
 
 const Onboarding = () => {
   const navigate = useNavigate();
-  const [location, setLocation] = useState('');
+  const initial = getFarmProfile();
+  const [location, setLocation] = useState(initial.location === 'Delhi' && !localStorage.getItem('userLocation') ? '' : initial.location);
+  const [resolvedInfo, setResolvedInfo] = useState(null);
   const [suggestedCrops, setSuggestedCrops] = useState([]);
-  const [selectedCrop, setSelectedCrop] = useState('');
+  const [selectedCrop, setSelectedCrop] = useState(initial.crop || '');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
 
-  const handleLocationBlur = () => {
-    if (!location) {
+  const fetchSuggestions = async (queryText) => {
+    const trimmed = (queryText ?? location).trim();
+    if (!trimmed) {
       setSuggestedCrops([]);
-      setSelectedCrop('');
+      setResolvedInfo(null);
       return;
     }
-    const locLower = location.toLowerCase();
-    
-    // Find matching state or use default
-    let found = false;
-    for (const [state, crops] of Object.entries(locationCropMap)) {
-      if (locLower.includes(state)) {
-        setSuggestedCrops(crops);
-        setSelectedCrop(crops[0]); // default to first
-        found = true;
-        break;
-      }
-    }
 
-    if (!found) {
-      setSuggestedCrops(["Wheat", "Rice", "Corn", "Cotton"]);
-      setSelectedCrop("Wheat");
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await suggestCrops(trimmed);
+      setResolvedInfo(data);
+      const crops = data.suggested_crops || [];
+      setSuggestedCrops(crops);
+      if (crops.length > 0) {
+        const stillValid = crops.some((c) => c.crop === selectedCrop);
+        setSelectedCrop(stillValid ? selectedCrop : crops[0].crop);
+      }
+    } catch (err) {
+      setError(getErrorMessage(err, 'Could not reach the backend server.'));
+      setSuggestedCrops([]);
+    } finally {
+      setLoading(false);
     }
   };
 
   const handleProceed = () => {
-    if (location && selectedCrop) {
-      localStorage.setItem("userLocation", location);
-      localStorage.setItem("selectedCrop", selectedCrop);
-      // Navigate to dashboard
-      navigate("/dashboard");
-    } else {
-      alert("Please enter a location and select a crop.");
-    }
+    const loc = location.trim() || 'Delhi';
+    const crop = selectedCrop || 'Wheat';
+    saveFarmProfile({ location: loc, crop });
+    navigate('/dashboard');
   };
 
   return (
-    <div style={{ maxWidth: '600px', margin: '4rem auto', textAlign: 'center' }}>
-      <div className="card" style={{ padding: '3rem' }}>
-        <h1 style={{ color: 'var(--primary-dark)', marginBottom: '1rem' }}>Welcome to SmartAgri 🌱</h1>
-        <p style={{ color: 'var(--text-secondary)', marginBottom: '2rem', fontSize: '1.2rem' }}>
-          Personalize your dashboard by telling us where your farm is located.
-        </p>
+    <div className="landing-page">
+      <header className="landing-nav">
+        <div className="brand-mark">
+          <div className="brand-icon">
+            <Leaf size={20} />
+          </div>
+          <div>
+            <div className="brand-title">SmartAgri</div>
+            <div className="brand-sub">AI Farming Platform</div>
+          </div>
+        </div>
+        <div style={{ display: 'flex', gap: '0.65rem', alignItems: 'center' }}>
+          <Link to="/chat" className="btn btn-secondary btn-sm">
+            <MessageSquareText size={15} /> Open AI Chat
+          </Link>
+          <Link to="/dashboard" className="btn btn-primary btn-sm">
+            Dashboard <ArrowRight size={15} />
+          </Link>
+        </div>
+      </header>
 
-        <div style={{ textAlign: 'left', marginBottom: '2rem' }}>
-          <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: 'bold', marginBottom: '0.5rem' }}>
-            <MapPin size={20} color="var(--primary-color)" /> Enter Your Location (State/City)
-          </label>
-          <input 
-            type="text" 
-            placeholder="e.g. Punjab, Maharashtra"
-            value={location}
-            onChange={(e) => setLocation(e.target.value)}
-            onBlur={handleLocationBlur}
-            style={{ width: '100%', padding: '1rem', fontSize: '1.1rem', borderRadius: '0.5rem', border: '1px solid var(--border-color)' }}
-          />
+      <section className="landing-hero">
+        <div>
+          <span className="badge badge-green">
+            <Globe2 size={13} /> Powered by Groq • Open-Meteo • AGMARKNET
+          </span>
+          <h1 className="landing-headline">
+            Smarter Decisions for Every Indian Farm
+          </h1>
+          <p className="landing-lead">
+            Your multilingual AI agriculture assistant paired with real-time weather forecasts,
+            historical AGMARKNET mandi price intelligence, and verified government scheme access.
+          </p>
+
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.85rem', marginBottom: '2rem' }}>
+            <Link to="/chat" className="btn btn-primary btn-lg">
+              <MessageSquareText size={18} /> Ask SmartAgri AI
+            </Link>
+            <Link to="/predict" className="btn btn-secondary btn-lg">
+              <TrendingUp size={18} /> Forecast Mandi Prices
+            </Link>
+          </div>
+
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1.25rem', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+              <CheckCircle2 size={15} color="var(--brand-600)" /> 11 Indian languages supported
+            </span>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+              <CheckCircle2 size={15} color="var(--brand-600)" /> Live 7-day weather alerts
+            </span>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+              <CheckCircle2 size={15} color="var(--brand-600)" /> 2M+ real mandi records
+            </span>
+          </div>
         </div>
 
-        {suggestedCrops.length > 0 && (
-          <div style={{ textAlign: 'left', marginBottom: '2.5rem', animation: 'fadeIn 0.5s ease-in' }}>
-            <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: 'bold', marginBottom: '1rem' }}>
-              <Sprout size={20} color="var(--primary-color)" /> Suggested Crops for Your Region
-            </label>
-            <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap' }}>
-              {suggestedCrops.map(crop => (
-                <div 
-                  key={crop}
-                  onClick={() => setSelectedCrop(crop)}
-                  style={{
-                    padding: '1rem 2rem', 
-                    borderRadius: '0.5rem', 
-                    cursor: 'pointer',
-                    border: selectedCrop === crop ? '2px solid var(--primary-color)' : '1px solid var(--border-color)',
-                    backgroundColor: selectedCrop === crop ? '#F0FDF4' : 'white',
-                    fontWeight: selectedCrop === crop ? 'bold' : 'normal',
-                    color: selectedCrop === crop ? 'var(--primary-dark)' : 'var(--text-primary)'
-                  }}
-                >
-                  {crop}
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
+        <div className="card" style={{ padding: '2rem', boxShadow: 'var(--shadow-lg)' }}>
+          <h2 style={{ fontSize: '1.3rem', marginBottom: '0.35rem' }}>Personalize Your Farm</h2>
+          <p style={{ fontSize: '0.9rem', color: 'var(--text-secondary)', marginBottom: '1.35rem' }}>
+            Set your city or state to load localized weather and regional mandi benchmarks.
+          </p>
 
-        <button 
-          className="btn" 
-          onClick={handleProceed}
-          disabled={!location || !selectedCrop}
-          style={{ width: '100%', padding: '1rem', fontSize: '1.2rem', justifyContent: 'center', opacity: (!location || !selectedCrop) ? 0.5 : 1 }}
-        >
-          Go to Dashboard <ArrowRight size={20} />
-        </button>
-      </div>
+          <div className="form-group">
+            <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+              <MapPin size={15} color="var(--brand-600)" /> Farm Location (City or State)
+            </label>
+            <div style={{ display: 'flex', gap: '0.6rem' }}>
+              <input
+                type="text"
+                placeholder="e.g. Ludhiana, Pune, Hyderabad, Delhi"
+                value={location}
+                onChange={(e) => setLocation(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    fetchSuggestions(location);
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => fetchSuggestions(location)}
+                disabled={loading || !location.trim()}
+              >
+                {loading ? <Loader2 size={16} className="spin" /> : <Search size={16} />}
+                Find
+              </button>
+            </div>
+            {resolvedInfo && (
+              <p style={{ marginTop: '0.5rem', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+                Matched: <strong>{resolvedInfo.resolved_location}</strong> →{' '}
+                <strong>{resolvedInfo.state}</strong>
+                {resolvedInfo.used_all_india_fallback ? ' (All-India fallback)' : ''}
+              </p>
+            )}
+          </div>
+
+          {error && (
+            <div className="alert-banner alert-error" style={{ marginBottom: '1rem', fontSize: '0.85rem' }}>
+              {error}
+            </div>
+          )}
+
+          {suggestedCrops.length > 0 && (
+            <div style={{ marginBottom: '1.25rem' }}>
+              <div className="card-eyebrow" style={{ marginBottom: '0.6rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                <Sprout size={14} color="var(--brand-600)" /> Select Primary Crop
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(125px, 1fr))', gap: '0.55rem' }}>
+                {suggestedCrops.map((item) => {
+                  const active = selectedCrop === item.crop;
+                  return (
+                    <button
+                      key={item.crop}
+                      type="button"
+                      onClick={() => setSelectedCrop(item.crop)}
+                      style={{
+                        padding: '0.6rem 0.7rem',
+                        borderRadius: '0.65rem',
+                        border: active ? '2px solid var(--brand-600)' : '1px solid var(--border)',
+                        background: active ? 'var(--brand-50)' : 'var(--surface)',
+                        textAlign: 'left',
+                        cursor: 'pointer',
+                        fontFamily: 'inherit',
+                      }}
+                    >
+                      <div style={{ fontWeight: 700, fontSize: '0.88rem', color: active ? 'var(--brand-800)' : 'var(--text-primary)' }}>
+                        {item.crop}
+                      </div>
+                      <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
+                        ₹{item.latest_price_kg}/kg
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          <button type="button" className="btn btn-primary btn-lg" style={{ width: '100%' }} onClick={handleProceed}>
+            Launch Dashboard <ArrowRight size={17} />
+          </button>
+        </div>
+      </section>
+
+      <section className="landing-features">
+        {FEATURES.map((feat) => {
+          const Icon = feat.icon;
+          return (
+            <div key={feat.title} className="card card-interactive">
+              <div className="kpi-icon-box" style={{ marginBottom: '0.9rem' }}>
+                <Icon size={20} />
+              </div>
+              <h3 style={{ fontSize: '1.05rem', marginBottom: '0.45rem' }}>{feat.title}</h3>
+              <p style={{ fontSize: '0.88rem', color: 'var(--text-secondary)', lineHeight: 1.55 }}>{feat.desc}</p>
+            </div>
+          );
+        })}
+      </section>
     </div>
   );
 };

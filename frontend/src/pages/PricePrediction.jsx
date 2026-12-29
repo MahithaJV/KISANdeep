@@ -1,164 +1,298 @@
 import React, { useState } from 'react';
-import { predictPrice } from '../api';
-import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
-import { TrendingUp, Info } from 'lucide-react';
+import {
+  ComposedChart,
+  Line,
+  Area,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  Legend,
+  ResponsiveContainer,
+  ReferenceLine,
+} from 'recharts';
+import { TrendingUp, Database, MapPin, Loader2 } from 'lucide-react';
+import { getErrorMessage, predictPrice } from '../api';
+import { SUPPORTED_CROPS, getFarmProfile } from '../utils/preferences';
 
 const PricePrediction = () => {
+  const profile = getFarmProfile();
+
   const [formData, setFormData] = useState({
-    crop_name: 'Wheat',
-    mandi_location: 'Delhi',
+    crop_name: profile.crop,
+    mandi_location: profile.location,
     quantity_kg: 500,
-    number_of_days: 7
+    number_of_days: 7,
   });
 
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState(null);
+  const [error, setError] = useState(null);
 
   const handleChange = (e) => {
-    setFormData({
-      ...formData,
-      [e.target.name]: e.target.type === 'number' ? parseFloat(e.target.value) : e.target.value
-    });
+    const val = e.target.type === 'number' ? parseFloat(e.target.value) : e.target.value;
+    setFormData({ ...formData, [e.target.name]: val });
   };
 
   const handlePredict = async (e) => {
     e.preventDefault();
     setLoading(true);
+    setError(null);
     try {
       const res = await predictPrice(formData);
       setResult(res);
     } catch (err) {
-      console.error(err);
-      setResult({ error: "Prediction failed. Is backend running?" });
+      setError(getErrorMessage(err, 'Prediction failed. Is the backend running?'));
+      setResult(null);
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   };
 
+  const chartData = result
+    ? [
+        ...(result.history_data || []).slice(-14).map((h) => ({
+          label: h.date.slice(5),
+          historical: h.price_per_kg,
+          forecast: null,
+          range: null,
+        })),
+        ...(result.graph_data || []).map((f) => ({
+          label: f.date.slice(5),
+          historical: null,
+          forecast: f.price,
+          range: [f.low, f.high],
+        })),
+      ]
+    : [];
+
+  const splitDate = result?.last_observed_date?.slice(5);
+  const trendColor =
+    result?.trend === 'Falling' ? '#dc2626' : result?.trend === 'Rising' ? '#059669' : '#2563eb';
+
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: '2rem' }}>
+    <div className="split-grid">
       <div className="card">
-        <h2 style={{ marginBottom: '1.5rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-          <TrendingUp color="var(--primary-color)" /> Prediction Parameters
+        <h2 style={{ fontSize: '1.15rem', marginBottom: '1.2rem', display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+          <TrendingUp color="var(--brand-600)" size={19} /> Forecast Parameters
         </h2>
         <form onSubmit={handlePredict}>
           <div className="form-group">
-            <label>Crop Type</label>
-            <select name="crop_name" value={formData.crop_name} onChange={handleChange}>
-              <option value="Wheat">Wheat</option>
-              <option value="Rice">Rice</option>
-              <option value="Corn">Corn</option>
-              <option value="Cotton">Cotton</option>
+            <label htmlFor="crop_name">Crop Type</label>
+            <select id="crop_name" name="crop_name" value={formData.crop_name} onChange={handleChange}>
+              {SUPPORTED_CROPS.map((c) => (
+                <option key={c} value={c}>{c}</option>
+              ))}
             </select>
           </div>
           <div className="form-group">
-            <label>Mandi Location</label>
-            <input type="text" name="mandi_location" value={formData.mandi_location} onChange={handleChange} required />
+            <label htmlFor="mandi_location">Mandi City / State</label>
+            <input
+              id="mandi_location"
+              type="text"
+              name="mandi_location"
+              value={formData.mandi_location}
+              onChange={handleChange}
+              placeholder="e.g. Ludhiana, Pune, Delhi"
+              required
+            />
           </div>
           <div className="form-group">
-            <label>Quantity (kg)</label>
-            <input type="number" name="quantity_kg" value={formData.quantity_kg} onChange={handleChange} required min="1" />
+            <label htmlFor="quantity_kg">Quantity (kg)</label>
+            <input
+              id="quantity_kg"
+              type="number"
+              name="quantity_kg"
+              value={formData.quantity_kg}
+              onChange={handleChange}
+              required
+              min="1"
+            />
           </div>
           <div className="form-group">
-            <label>Number of Days</label>
-            <input type="number" name="number_of_days" value={formData.number_of_days} onChange={handleChange} required min="1" max="60" />
+            <label htmlFor="number_of_days">Forecast Horizon (Days)</label>
+            <input
+              id="number_of_days"
+              type="number"
+              name="number_of_days"
+              value={formData.number_of_days}
+              onChange={handleChange}
+              required
+              min="1"
+              max="60"
+            />
           </div>
-          <button type="submit" className="btn" style={{ width: '100%', justifyContent: 'center' }} disabled={loading}>
-            {loading ? 'Analyzing Data...' : 'Forecast Price'}
+          <button
+            type="submit"
+            className="btn btn-primary"
+            style={{ width: '100%', marginTop: '0.4rem' }}
+            disabled={loading}
+          >
+            {loading ? <Loader2 size={16} className="spin" /> : <TrendingUp size={16} />}
+            {loading ? 'Forecasting...' : 'Forecast Mandi Price'}
           </button>
         </form>
+
+        <div style={{ marginTop: '1.35rem', paddingTop: '1rem', borderTop: '1px solid var(--border)', fontSize: '0.79rem', color: 'var(--text-muted)', lineHeight: 1.55 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '0.25rem' }}>
+            <Database size={13} /> Official Historical Source
+          </div>
+          Trained on cleaned AGMARKNET mandi data (2024–2026-04-20) across 27 states + All-India &amp; 7 major crops.
+        </div>
       </div>
 
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '2rem' }}>
-        {result && !result.error && (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+        {error && (
+          <div className="alert-banner alert-error">
+            <strong>Error:</strong>&nbsp;{error}
+          </div>
+        )}
+
+        {!result && !error && (
+          <div className="card" style={{ color: 'var(--text-secondary)', textAlign: 'center', padding: '3.5rem 2rem' }}>
+            <TrendingUp size={32} color="var(--brand-500)" style={{ marginBottom: '0.75rem' }} />
+            <h3 style={{ marginBottom: '0.4rem' }}>Ready to Forecast</h3>
+            <p style={{ fontSize: '0.92rem' }}>
+              Choose a crop, Indian city or state, and horizon, then click <strong>Forecast Mandi Price</strong> to view real historical actuals alongside RandomForest predictions.
+            </p>
+          </div>
+        )}
+
+        {result && (
           <>
-            <div className="card" style={{ borderTop: `4px solid ${result.trend === 'Falling' ? '#ef4444' : result.trend === 'Rising' ? '#22c55e' : '#3b82f6'}` }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '1.5rem' }}>
-                <h3 style={{ fontSize: '1.25rem', fontWeight: 'bold' }}>Market Insight ({formData.crop_name} - {formData.mandi_location})</h3>
+            <div className="card" style={{ borderTop: `4px solid ${trendColor}` }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '1rem', marginBottom: '1.25rem' }}>
+                <div>
+                  <h3 style={{ fontSize: '1.2rem' }}>
+                    {result.crop_name} — {result.matched_state}
+                  </h3>
+                  <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', marginTop: '0.25rem', display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
+                    <MapPin size={14} /> {result.resolved_location}
+                    {result.is_state_fallback ? ' (All-India fallback)' : ''}
+                    {' '}• Latest actual: {result.last_observed_date} ({result.last_markets_reporting} mandis)
+                  </p>
+                </div>
                 <div style={{ textAlign: 'right' }}>
-                  <p style={{ display: 'flex', alignItems: 'center', gap: '0.25rem', color: result.trend === 'Falling' ? '#ef4444' : result.trend === 'Rising' ? '#22c55e' : '#3b82f6', fontWeight: 'bold' }}>
-                     Trend: {result.trend}
-                  </p>
-                  <p style={{ fontWeight: 'bold', fontSize: '1.1rem', marginTop: '0.25rem' }}>Action: {result.action}</p>
+                  <span
+                    className={`badge ${
+                      result.trend === 'Falling' ? 'badge-red' : result.trend === 'Rising' ? 'badge-green' : 'badge-blue'
+                    }`}
+                  >
+                    {result.trend} ({result.change_percent >= 0 ? '+' : ''}{result.change_percent}%)
+                  </span>
+                  <div style={{ fontWeight: 800, fontSize: '1.02rem', marginTop: '0.3rem' }}>
+                    Action: {result.action}
+                  </div>
                 </div>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', marginBottom: '1.5rem', backgroundColor: '#f9fafb', padding: '1rem', borderRadius: '0.5rem' }}>
-                <div>
-                  <p style={{ color: '#4b5563', marginBottom: '0.25rem' }}>Today:</p>
-                  <p style={{ fontSize: '1.25rem', fontWeight: 'bold' }}>₹{result.day_1_price}/kg</p>
+              <div className="kpi-grid" style={{ marginBottom: '1.15rem' }}>
+                <div style={{ background: 'var(--surface-muted)', padding: '0.9rem', borderRadius: '0.75rem', border: '1px solid var(--border)' }}>
+                  <div className="card-eyebrow">Latest Observed</div>
+                  <div style={{ fontSize: '1.25rem', fontWeight: 800, marginTop: '0.2rem' }}>₹{result.last_observed_price_kg}/kg</div>
+                  <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>₹{Math.round(result.last_observed_price_quintal)}/qtl</div>
                 </div>
-                <div>
-                  <p style={{ color: '#4b5563', marginBottom: '0.25rem' }}>After {result.target_day} days:</p>
-                  <p style={{ fontSize: '1.25rem', fontWeight: 'bold' }}>₹{result.target_day_price}/kg</p>
+                <div style={{ background: 'var(--surface-muted)', padding: '0.9rem', borderRadius: '0.75rem', border: '1px solid var(--border)' }}>
+                  <div className="card-eyebrow">Day {result.target_day} Forecast</div>
+                  <div style={{ fontSize: '1.25rem', fontWeight: 800, marginTop: '0.2rem' }}>₹{result.target_day_price}/kg</div>
+                  <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>₹{Math.round(result.target_day_price_quintal)}/qtl</div>
                 </div>
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', marginBottom: '1.5rem' }}>
-                <div>
-                  <p style={{ color: '#4b5563', marginBottom: '0.25rem' }}>
-                    {result.profit_loss_per_kg < 0 ? 'Loss if delayed:' : 'Gain if delayed:'}
-                  </p>
-                  <p style={{ fontSize: '1.1rem', fontWeight: 'bold', color: result.profit_loss_per_kg < 0 ? '#ef4444' : '#22c55e' }}>
-                    ₹{Math.abs(result.profit_loss_per_kg)}/kg
-                  </p>
-                </div>
-                <div>
-                  <p style={{ color: '#4b5563', marginBottom: '0.25rem' }}>Best Day to Sell:</p>
-                  <p style={{ fontSize: '1.1rem', fontWeight: 'bold' }}>{result.best_day}</p>
-                  
-                  <p style={{ color: '#4b5563', marginBottom: '0.25rem', marginTop: '0.5rem' }}>Worst Day:</p>
-                  <p style={{ fontSize: '1.1rem', fontWeight: 'bold' }}>{result.worst_day}</p>
+                <div style={{ background: 'var(--surface-muted)', padding: '0.9rem', borderRadius: '0.75rem', border: '1px solid var(--border)' }}>
+                  <div className="card-eyebrow">Est. Value ({result.quantity_kg} kg)</div>
+                  <div style={{ fontSize: '1.25rem', fontWeight: 800, marginTop: '0.2rem' }}>
+                    ₹{result.estimated_value_target.toLocaleString('en-IN')}
+                  </div>
+                  <div style={{ fontSize: '0.78rem', fontWeight: 600, color: result.total_profit_loss < 0 ? 'var(--error)' : 'var(--success)' }}>
+                    {result.total_profit_loss >= 0 ? '+' : ''}₹{result.total_profit_loss.toLocaleString('en-IN')} vs latest
+                  </div>
                 </div>
               </div>
 
-              <div style={{ padding: '1rem', backgroundColor: result.trend === 'Falling' ? '#fef2f2' : result.trend === 'Rising' ? '#f0fdf4' : '#eff6ff', borderRadius: '0.5rem', marginBottom: '1.5rem' }}>
-                <p style={{ fontWeight: 'bold', fontSize: '1.1rem', marginBottom: '0.25rem' }}>Recommendation: {result.recommendation}</p>
-                <p style={{ color: '#4b5563' }}>Reason: {result.reason}</p>
+              <div
+                className={`alert-banner ${
+                  result.trend === 'Falling' ? 'alert-error' : result.trend === 'Rising' ? 'alert-success' : 'alert-info'
+                }`}
+                style={{ marginBottom: '0.9rem' }}
+              >
+                <div>
+                  <div style={{ fontWeight: 700 }}>Recommendation: {result.recommendation}</div>
+                  <div style={{ fontSize: '0.86rem', marginTop: '0.15rem', color: 'var(--text-primary)' }}>
+                    {result.reason}
+                  </div>
+                </div>
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: '#6b7280', fontSize: '0.9rem' }}>
-                <p>Confidence: <span style={{ fontWeight: 'bold' }}>{result.confidence}</span></p>
+              <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                <span>Ensemble confidence: <strong>{result.confidence}</strong></span>
+                {result.model_metrics?.overall_holdout_2026 && (
+                  <span>
+                    1-day-ahead 2026 holdout: <strong>MAE ₹{result.model_metrics.overall_holdout_2026.mae_rs_per_kg}/kg</strong>
+                    {' '}• <strong>R² {result.model_metrics.overall_holdout_2026.r2}</strong>
+                  </span>
+                )}
               </div>
             </div>
 
             <div className="card">
-              <h3 style={{ marginBottom: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                Price Trend Visualization
-                <span className="badge" style={{ fontSize: '0.8rem', backgroundColor: result.trend === 'Falling' ? '#fee2e2' : result.trend === 'Rising' ? '#dcfce7' : '#dbeafe', color: result.trend === 'Falling' ? '#991b1b' : result.trend === 'Rising' ? '#166534' : '#1e40af', padding: '0.25rem 0.5rem', borderRadius: '1rem' }}>
-                  Line color → {result.trend} trend
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '1rem' }}>
+                <h3 style={{ fontSize: '1.05rem' }}>Actual Mandi Prices vs. ML Forecast (₹/kg)</h3>
+                <span style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+                  Solid blue = AGMARKNET actuals • Dashed = RF forecast + uncertainty band
                 </span>
-              </h3>
-              <div style={{ height: '300px' }}>
+              </div>
+              <div style={{ height: '320px' }}>
                 <ResponsiveContainer width="100%" height="100%">
-                  <LineChart data={result.graph_data}>
-                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--border-color)" />
-                    <XAxis dataKey="day" axisLine={false} tickLine={false} />
-                    <YAxis axisLine={false} tickLine={false} domain={['dataMin - 50', 'dataMax + 50']} tickFormatter={(value) => `₹${value}`} />
-                    <Tooltip 
-                      formatter={(value) => [`₹${value}/kg`, 'Predicted Price']} 
-                      contentStyle={{ borderRadius: '0.5rem', border: 'none', boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.1)' }} 
+                  <ComposedChart data={chartData}>
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e4ebe6" />
+                    <XAxis dataKey="label" tick={{ fontSize: 11 }} />
+                    <YAxis domain={['auto', 'auto']} tickFormatter={(v) => `₹${v}`} tick={{ fontSize: 11 }} />
+                    <Tooltip
+                      formatter={(val, name) => {
+                        if (Array.isArray(val)) return [`₹${val[0]} – ₹${val[1]}/kg`, 'Uncertainty Band'];
+                        return [`₹${val}/kg`, name];
+                      }}
                     />
                     <Legend />
-                    <Line 
-                      type="monotone" 
-                      dataKey="price" 
-                      stroke={result.trend === 'Falling' ? '#ef4444' : result.trend === 'Rising' ? '#22c55e' : '#3b82f6'} 
-                      strokeWidth={3} 
-                      dot={{ r: 4 }} 
-                      activeDot={{ r: 8 }} 
-                      name={`${formData.crop_name} Price Trend`} 
+                    {splitDate && (
+                      <ReferenceLine
+                        x={splitDate}
+                        stroke="#6f8279"
+                        strokeDasharray="4 4"
+                        label={{ value: 'Forecast →', position: 'top', fontSize: 11 }}
+                      />
+                    )}
+                    <Area
+                      type="monotone"
+                      dataKey="range"
+                      fill={trendColor}
+                      fillOpacity={0.14}
+                      stroke="none"
+                      name="Uncertainty Band"
                     />
-                  </LineChart>
+                    <Line
+                      type="monotone"
+                      dataKey="historical"
+                      stroke="#2563eb"
+                      strokeWidth={2.5}
+                      dot={{ r: 2.5 }}
+                      name="Actual Mandi Price"
+                      connectNulls={false}
+                    />
+                    <Line
+                      type="monotone"
+                      dataKey="forecast"
+                      stroke={trendColor}
+                      strokeWidth={2.5}
+                      strokeDasharray="6 4"
+                      dot={{ r: 3 }}
+                      name="ML Forecast"
+                      connectNulls={false}
+                    />
+                  </ComposedChart>
                 </ResponsiveContainer>
               </div>
             </div>
           </>
-        )}
-
-        {result && result.error && (
-          <div className="card" style={{ backgroundColor: '#FFF5F5', border: '1px solid var(--error)', color: 'var(--error)' }}>
-            Error: {result.error}
-          </div>
         )}
       </div>
     </div>

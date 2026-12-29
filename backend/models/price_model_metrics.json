@@ -1,0 +1,134 @@
+{
+  "model_type": "RandomForestRegressor (residual/delta forecasting)",
+  "features": [
+    "crop_encoded",
+    "state_encoded",
+    "month",
+    "day_sin",
+    "day_cos",
+    "day_of_week",
+    "lag_1",
+    "lag_7",
+    "rolling_mean_14",
+    "rolling_mean_30",
+    "rolling_std_14"
+  ],
+  "feature_importances": {
+    "lag_1": 0.2154,
+    "rolling_mean_14": 0.1677,
+    "lag_7": 0.1435,
+    "rolling_std_14": 0.1162,
+    "rolling_mean_30": 0.084,
+    "day_cos": 0.0698,
+    "day_sin": 0.0679,
+    "crop_encoded": 0.0396,
+    "state_encoded": 0.0385,
+    "day_of_week": 0.0344,
+    "month": 0.0231
+  },
+  "validation_split": "Chronological: train < 2026-01-01 (77,614 rows), test >= 2026-01-01 (9,596 rows)",
+  "holdout_2026": {
+    "mae_rs_per_kg": 2.036,
+    "rmse_rs_per_kg": 3.31,
+    "mape_percent": 11.18,
+    "r2": 0.9654
+  },
+  "naive_baseline_2026": {
+    "mae_rs_per_kg": 2.271,
+    "rmse_rs_per_kg": 3.869,
+    "mape_percent": 12.06,
+    "r2": 0.9527
+  },
+  "per_crop_holdout_2026": {
+    "Corn": {
+      "mae_rs_per_kg": 1.13,
+      "rmse_rs_per_kg": 1.826,
+      "mape_percent": 5.87,
+      "r2": 0.661
+    },
+    "Cotton": {
+      "mae_rs_per_kg": 2.538,
+      "rmse_rs_per_kg": 3.587,
+      "mape_percent": 3.48,
+      "r2": 0.1818
+    },
+    "Onion": {
+      "mae_rs_per_kg": 1.978,
+      "rmse_rs_per_kg": 3.148,
+      "mape_percent": 11.4,
+      "r2": 0.7974
+    },
+    "Potato": {
+      "mae_rs_per_kg": 1.735,
+      "rmse_rs_per_kg": 2.781,
+      "mape_percent": 14.8,
+      "r2": 0.8727
+    },
+    "Rice": {
+      "mae_rs_per_kg": 2.659,
+      "rmse_rs_per_kg": 4.329,
+      "mape_percent": 7.33,
+      "r2": 0.6606
+    },
+    "Tomato": {
+      "mae_rs_per_kg": 2.949,
+      "rmse_rs_per_kg": 4.364,
+      "mape_percent": 17.68,
+      "r2": 0.8183
+    },
+    "Wheat": {
+      "mae_rs_per_kg": 0.768,
+      "rmse_rs_per_kg": 1.415,
+      "mape_percent": 2.97,
+      "r2": 0.4357
+    }
+  },
+  "supported_crops": [
+    "Corn",
+    "Cotton",
+    "Onion",
+    "Potato",
+    "Rice",
+    "Tomato",
+    "Wheat"
+  ],
+  "supported_states": [
+    "All India",
+    "Andhra Pradesh",
+    "Assam",
+    "Bihar",
+    "Chandigarh",
+    "Chhattisgarh",
+    "Delhi",
+    "Goa",
+    "Gujarat",
+    "Haryana",
+    "Himachal Pradesh",
+    "Jammu and Kashmir",
+    "Karnataka",
+    "Kerala",
+    "Madhya Pradesh",
+    "Maharashtra",
+    "Manipur",
+    "Meghalaya",
+    "Nagaland",
+    "Odisha",
+    "Punjab",
+    "Rajasthan",
+    "Tamil Nadu",
+    "Telangana",
+    "Tripura",
+    "Uttar Pradesh",
+    "Uttarakhand",
+    "West Bengal"
+  ],
+  "dataset": {
+    "source": "AGMARKNET (Ministry of Agriculture & Farmers Welfare, Government of India) via data.gov.in",
+    "license": "GODL-India",
+    "date_min": "2024-01-01",
+    "date_max": "2026-04-20",
+    "raw_records_cleaned": 2054214,
+    "aggregated_daily_rows": 88169,
+    "series_count": 137
+  }
+}
