@@ -15,5 +15,8 @@ ENV HOME=/home/user \
     PATH=/home/user/.local/bin:$PATH \
     PYTHONUNBUFFERED=1
 
+# Rebuild serving price model with the container's exact Python/NumPy/scikit-learn versions
+RUN python train_models.py --serving-only
+
 EXPOSE 7860
 CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "7860"]

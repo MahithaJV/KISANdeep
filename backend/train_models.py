@@ -6,29 +6,32 @@ Approach:
 - Chronological train/test split (train <= 2025-12-31, test >= 2026-01-01)
   to prevent data leakage.
 - Engineered temporal + lag + rolling features per (state, crop) pair.
-- Evaluates BOTH direct 1-day-ahead AND recursive 7-day-ahead holdout error.
 - Final serving model is trained on all available cleaned history and saved
   along with encoders, evaluation metrics, and the recent price history anchor
   for real-time recursive forecasting.
 
-Outputs:
-    models/price_model.pkl
-    models/crop_encoder.pkl
-    models/state_encoder.pkl
-    models/price_model_metrics.json
-    models/latest_price_history.json
+Usage:
+    python train_models.py                 # Full holdout validation + save artifacts
+    python train_models.py --serving-only  # Fast rebuild of serving model & encoders
 """
 
+import argparse
 import json
-import os
+import logging
+from pathlib import Path
 import pickle
+
 import numpy as np
 import pandas as pd
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 from sklearn.preprocessing import LabelEncoder
 
-os.makedirs("models", exist_ok=True)
+logger = logging.getLogger(__name__)
+
+BASE_DIR = Path(__file__).resolve().parent
+DATA_DIR = BASE_DIR / "data"
+MODELS_DIR = BASE_DIR / "models"
 
 FEATURE_COLS = [
     "crop_encoded",
@@ -85,20 +88,15 @@ def evaluate_predictions(y_true, y_pred):
     }
 
 
-def train_price_model():
-    data_path = os.path.join("data", "crop_prices.csv")
-    if not os.path.exists(data_path):
-        print("Data not found. Run build_real_price_data.py first.")
-        return
+def _load_and_prepare_dataset():
+    data_path = DATA_DIR / "crop_prices.csv"
+    if not data_path.exists():
+        raise FileNotFoundError(f"AGMARKNET dataset not found at {data_path}")
 
     raw_df = pd.read_csv(data_path)
-    print(f"Loaded {len(raw_df):,} real AGMARKNET daily rows ({raw_df['date'].min()} to {raw_df['date'].max()})")
-
-    # Keep only (crop, state) series with enough real history for reliable lag features
     counts = raw_df.groupby(["crop", "state"]).size()
     valid_pairs = counts[counts >= 60].index
     raw_df = raw_df.set_index(["crop", "state"]).loc[valid_pairs].reset_index()
-    print(f"Retained {len(valid_pairs)} (crop, state) series with >= 60 trading days ({len(raw_df):,} rows)")
 
     crop_encoder = LabelEncoder()
     state_encoder = LabelEncoder()
@@ -106,59 +104,10 @@ def train_price_model():
     raw_df["state_encoded"] = state_encoder.fit_transform(raw_df["state"])
 
     feat_df = engineer_features(raw_df)
-    print(f"Feature matrix ready: {len(feat_df):,} rows, {len(FEATURE_COLS)} features")
+    return raw_df, feat_df, crop_encoder, state_encoder, len(valid_pairs)
 
-    # Strict chronological split: train on <= 2025, validate on 2026
-    cutoff = "2026-01-01"
-    train_df = feat_df[feat_df["date"] < cutoff]
-    test_df = feat_df[feat_df["date"] >= cutoff]
 
-    print(f"Chronological split -> Train: {len(train_df):,} rows (< {cutoff}), Test: {len(test_df):,} rows (>= {cutoff})")
-
-    rf_params = dict(
-        n_estimators=100,
-        max_depth=16,
-        min_samples_leaf=5,
-        random_state=42,
-        n_jobs=-1,
-    )
-
-    eval_model = RandomForestRegressor(**rf_params)
-    eval_model.fit(train_df[FEATURE_COLS], train_df["target_delta"])
-
-    # Predict price = lag_1 + predicted_delta
-    test_pred_delta = eval_model.predict(test_df[FEATURE_COLS])
-    test_pred_price = np.maximum(0.5, test_df["lag_1"].values + test_pred_delta)
-    metrics_holdout = evaluate_predictions(test_df["price_per_kg"].values, test_pred_price)
-
-    # Naive persistence baseline (predict tomorrow == today) for honest interview comparison
-    metrics_naive = evaluate_predictions(test_df["price_per_kg"].values, test_df["lag_1"].values)
-
-    print(f"\nHoldout 2026 Metrics (1-step-ahead):")
-    print(f"  RandomForest Delta Model: {metrics_holdout}")
-    print(f"  Naive Persistence Baseline: {metrics_naive}")
-
-    # Direct per-crop holdout metrics
-    per_crop_metrics = {}
-    for crop_name in sorted(test_df["crop"].unique()):
-        mask = (test_df["crop"] == crop_name).values
-        if mask.sum() >= 20:
-            per_crop_metrics[crop_name] = evaluate_predictions(
-                test_df["price_per_kg"].values[mask], test_pred_price[mask]
-            )
-
-    # Train final serving model on full real dataset
-    final_model = RandomForestRegressor(**rf_params)
-    final_model.fit(feat_df[FEATURE_COLS], feat_df["target_delta"])
-
-    with open(os.path.join("models", "price_model.pkl"), "wb") as f:
-        pickle.dump(final_model, f)
-    with open(os.path.join("models", "crop_encoder.pkl"), "wb") as f:
-        pickle.dump(crop_encoder, f)
-    with open(os.path.join("models", "state_encoder.pkl"), "wb") as f:
-        pickle.dump(state_encoder, f)
-
-    # Build recent history anchor for real-time recursive forecasting & UI charts
+def _build_history_index(raw_df: pd.DataFrame) -> dict:
     history_index = {}
     for (crop_name, state_name), grp in raw_df.sort_values("date").groupby(["crop", "state"]):
         tail = grp.tail(35)
@@ -179,18 +128,93 @@ def train_price_model():
                 for row in tail.itertuples(index=False)
             ],
         }
+    return history_index
 
-    with open(os.path.join("models", "latest_price_history.json"), "w", encoding="utf-8") as f:
+
+def _rf_params(n_jobs: int = -1) -> dict:
+    return dict(
+        n_estimators=100,
+        max_depth=16,
+        min_samples_leaf=5,
+        random_state=42,
+        n_jobs=n_jobs,
+    )
+
+
+def _save_artifacts(final_model, crop_encoder, state_encoder, history_index):
+    MODELS_DIR.mkdir(parents=True, exist_ok=True)
+    with open(MODELS_DIR / "price_model.pkl", "wb") as f:
+        pickle.dump(final_model, f)
+    with open(MODELS_DIR / "crop_encoder.pkl", "wb") as f:
+        pickle.dump(crop_encoder, f)
+    with open(MODELS_DIR / "state_encoder.pkl", "wb") as f:
+        pickle.dump(state_encoder, f)
+    with open(MODELS_DIR / "latest_price_history.json", "w", encoding="utf-8") as f:
         json.dump(history_index, f)
 
-    # Load dataset summary if present
-    summary_path = os.path.join("data", "price_data_summary.json")
-    dataset_summary = {}
-    if os.path.exists(summary_path):
-        with open(summary_path, "r", encoding="utf-8") as f:
-            dataset_summary = json.load(f)
 
-    # Feature importances for interview explainability
+def train_serving_model(save_to_disk: bool = True, n_jobs: int = 1):
+    """
+    Fast single-pass training of the serving RandomForestRegressor from
+    data/crop_prices.csv. Used automatically on cloud hosts when a pre-pickled
+    model cannot be unpickled due to Python/NumPy/scikit-learn version mismatch.
+    """
+    raw_df, feat_df, crop_encoder, state_encoder, _ = _load_and_prepare_dataset()
+    final_model = RandomForestRegressor(**_rf_params(n_jobs=n_jobs))
+    final_model.fit(feat_df[FEATURE_COLS], feat_df["target_delta"])
+    history_index = _build_history_index(raw_df)
+
+    if save_to_disk:
+        try:
+            _save_artifacts(final_model, crop_encoder, state_encoder, history_index)
+        except OSError as exc:
+            logger.warning("Could not persist rebuilt model artifacts to disk: %s", exc)
+
+    return final_model, crop_encoder, state_encoder, history_index
+
+
+def train_price_model():
+    raw_df, feat_df, crop_encoder, state_encoder, series_count = _load_and_prepare_dataset()
+    print(f"Loaded {len(raw_df):,} real AGMARKNET rows across {series_count} series ({raw_df['date'].min()} to {raw_df['date'].max()})")
+    print(f"Feature matrix ready: {len(feat_df):,} rows, {len(FEATURE_COLS)} features")
+
+    cutoff = "2026-01-01"
+    train_df = feat_df[feat_df["date"] < cutoff]
+    test_df = feat_df[feat_df["date"] >= cutoff]
+
+    print(f"Chronological split -> Train: {len(train_df):,} rows (< {cutoff}), Test: {len(test_df):,} rows (>= {cutoff})")
+
+    params = _rf_params(n_jobs=-1)
+    eval_model = RandomForestRegressor(**params)
+    eval_model.fit(train_df[FEATURE_COLS], train_df["target_delta"])
+
+    test_pred_delta = eval_model.predict(test_df[FEATURE_COLS])
+    test_pred_price = np.maximum(0.5, test_df["lag_1"].values + test_pred_delta)
+    metrics_holdout = evaluate_predictions(test_df["price_per_kg"].values, test_pred_price)
+    metrics_naive = evaluate_predictions(test_df["price_per_kg"].values, test_df["lag_1"].values)
+
+    print("\nHoldout 2026 Metrics (1-step-ahead):")
+    print(f"  RandomForest Delta Model: {metrics_holdout}")
+    print(f"  Naive Persistence Baseline: {metrics_naive}")
+
+    per_crop_metrics = {}
+    for crop_name in sorted(test_df["crop"].unique()):
+        mask = (test_df["crop"] == crop_name).values
+        if mask.sum() >= 20:
+            per_crop_metrics[crop_name] = evaluate_predictions(
+                test_df["price_per_kg"].values[mask], test_pred_price[mask]
+            )
+
+    final_model = RandomForestRegressor(**params)
+    final_model.fit(feat_df[FEATURE_COLS], feat_df["target_delta"])
+    history_index = _build_history_index(raw_df)
+    _save_artifacts(final_model, crop_encoder, state_encoder, history_index)
+
+    summary_path = DATA_DIR / "price_data_summary.json"
+    dataset_summary = {}
+    if summary_path.exists():
+        dataset_summary = json.loads(summary_path.read_text(encoding="utf-8"))
+
     importances = {
         col: round(float(imp), 4)
         for col, imp in sorted(
@@ -217,20 +241,26 @@ def train_price_model():
             "date_max": dataset_summary.get("date_max", str(raw_df["date"].max())),
             "raw_records_cleaned": dataset_summary.get("cleaned_target_crop_rows"),
             "aggregated_daily_rows": int(len(raw_df)),
-            "series_count": int(len(valid_pairs)),
+            "series_count": int(series_count),
         },
     }
-    with open(os.path.join("models", "price_model_metrics.json"), "w", encoding="utf-8") as f:
+    with open(MODELS_DIR / "price_model_metrics.json", "w", encoding="utf-8") as f:
         json.dump(metrics_payload, f, indent=2)
 
-    print("\nSaved artifacts:")
-    print("  models/price_model.pkl")
-    print("  models/crop_encoder.pkl")
-    print("  models/state_encoder.pkl")
-    print("  models/price_model_metrics.json")
-    print("  models/latest_price_history.json")
+    print("\nSaved artifacts to models/.")
     print(f"Feature importances: {importances}")
 
 
 if __name__ == "__main__":
-    train_price_model()
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--serving-only",
+        action="store_true",
+        help="Rebuild only the serving RandomForest model & encoders for the current runtime.",
+    )
+    args = parser.parse_args()
+    if args.serving_only:
+        train_serving_model(save_to_disk=True, n_jobs=1)
+        print("Rebuilt serving price model artifacts for current Python/NumPy/scikit-learn runtime.")
+    else:
+        train_price_model()

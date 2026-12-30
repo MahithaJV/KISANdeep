@@ -47,6 +47,8 @@ class PriceService:
         self.state_encoder = None
         self.history_index = {}
         self.metrics = {}
+        self.load_source = None
+        self.load_error = None
 
     @property
     def is_loaded(self) -> bool:
@@ -68,7 +70,20 @@ class PriceService:
             return []
         return sorted(self.state_encoder.classes_.tolist())
 
+    def _load_metadata(self) -> None:
+        metrics_path = MODELS_DIR / "price_model_metrics.json"
+        if metrics_path.exists():
+            try:
+                with open(metrics_path, "r", encoding="utf-8") as f:
+                    self.metrics = json.load(f)
+            except Exception as exc:
+                logger.warning("Could not load price_model_metrics.json: %s", exc)
+
     def load(self) -> None:
+        self.load_error = None
+        self._load_metadata()
+
+        # Fast path: load pre-trained pickle artifacts
         try:
             with open(MODELS_DIR / "price_model.pkl", "rb") as f:
                 self.price_model = pickle.load(f)
@@ -78,16 +93,46 @@ class PriceService:
                 self.state_encoder = pickle.load(f)
             with open(MODELS_DIR / "latest_price_history.json", "r", encoding="utf-8") as f:
                 self.history_index = json.load(f)
-            with open(MODELS_DIR / "price_model_metrics.json", "r", encoding="utf-8") as f:
-                self.metrics = json.load(f)
+            self.load_source = "pickle"
             logger.info(
-                "Loaded AGMARKNET price model: %d crops, %d states, %d series.",
+                "Loaded AGMARKNET price model from pickle: %d crops, %d states, %d series.",
                 len(self.crop_encoder.classes_),
                 len(self.state_encoder.classes_),
                 len(self.history_index),
             )
-        except Exception:
-            logger.exception("Failed to load AGMARKNET price forecasting model artifacts.")
+            return
+        except Exception as pickle_exc:
+            pickle_err = f"{type(pickle_exc).__name__}: {pickle_exc}"
+            logger.warning(
+                "Could not load pickled price model (%s). Rebuilding automatically from AGMARKNET CSV...",
+                pickle_err,
+            )
+
+        # Self-healing fallback: rebuild using the exact runtime Python/NumPy/scikit-learn versions
+        try:
+            from train_models import train_serving_model
+
+            model, crop_enc, state_enc, history_idx = train_serving_model(
+                save_to_disk=True, n_jobs=1
+            )
+            self.price_model = model
+            self.crop_encoder = crop_enc
+            self.state_encoder = state_enc
+            self.history_index = history_idx
+            self.load_source = "retrained_from_csv"
+            logger.info(
+                "Rebuilt AGMARKNET price model successfully for current runtime: %d crops, %d states, %d series.",
+                len(self.crop_encoder.classes_),
+                len(self.state_encoder.classes_),
+                len(self.history_index),
+            )
+        except Exception as train_exc:
+            self.price_model = None
+            self.crop_encoder = None
+            self.state_encoder = None
+            self.load_source = None
+            self.load_error = f"{type(train_exc).__name__}: {train_exc}"
+            logger.exception("Failed to load AND failed to rebuild AGMARKNET price model.")
 
     def resolve_series(self, crop_name: str, state_candidate: Optional[str]):
         if state_candidate:
@@ -220,7 +265,10 @@ class PriceService:
         self, crop_name: str, mandi_location: str, quantity_kg: float, number_of_days: int
     ) -> dict:
         if not self.is_loaded:
-            raise HTTPException(status_code=503, detail="Price prediction model is not loaded.")
+            detail = "Price prediction model is not loaded."
+            if self.load_error:
+                detail = f"{detail} Cause: {self.load_error}"
+            raise HTTPException(status_code=503, detail=detail)
 
         if crop_name not in self.crop_encoder.classes_:
             supported = ", ".join(self.supported_crops)

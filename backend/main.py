@@ -106,6 +106,8 @@ def health_check():
         "status": "ok",
         "version": "3.0.0",
         "price_model_loaded": price_service.is_loaded,
+        "price_model_source": price_service.load_source,
+        "price_model_error": price_service.load_error,
         "chatbot_configured": is_groq_configured(),
         "chatbot_provider": "Groq",
         "chatbot_model": GROQ_MODEL,
@@ -119,7 +121,12 @@ def health_check():
 @app.get("/api/model_info")
 def get_model_info():
     return {
-        "price_model": price_service.metrics,
+        "price_model": {
+            **price_service.metrics,
+            "loaded": price_service.is_loaded,
+            "load_source": price_service.load_source,
+            "load_error": price_service.load_error,
+        },
         "chatbot": {
             "provider": "Groq",
             "model": GROQ_MODEL,
